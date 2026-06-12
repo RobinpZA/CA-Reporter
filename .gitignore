@@ -1,1 +1,7 @@
 *.html
+
+# Build artifacts
+build/
+
+# Local config overrides
+Config/settings.local.json

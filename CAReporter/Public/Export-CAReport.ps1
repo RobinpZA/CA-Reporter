@@ -77,7 +77,7 @@ function Export-CAReport {
     # ----- Build policy summary data -----
     $policySummaryRows = ''
     foreach ($policy in $Policies) {
-        $pId = $policy.id
+        $policyId = $policy.id
         $stateClass = switch ($policy.state) {
             'enabled'                              { 'state-enabled' }
             'enabledForReportingButNotEnforced'     { 'state-reportonly' }
@@ -91,7 +91,7 @@ function Export-CAReport {
             default                                { $policy.state }
         }
 
-        $affectedUserCount = @($results | Where-Object { $_.PolicyId -eq $pId -and $_.PolicyApplies }).UserId | Select-Object -Unique | Measure-Object | Select-Object -ExpandProperty Count
+        $affectedUserCount = @($results | Where-Object { $_.PolicyId -eq $policyId -and $_.PolicyApplies }).UserId | Select-Object -Unique | Measure-Object | Select-Object -ExpandProperty Count
 
         # Grant controls from policy
         $grantText = 'None'
@@ -141,7 +141,7 @@ function Export-CAReport {
         $escapedScope = [System.Net.WebUtility]::HtmlEncode($userScope)
 
         $policySummaryRows += @"
-            <tr data-policy-id="$pId" data-state="$($policy.state)">
+            <tr data-policy-id="$policyId" data-state="$($policy.state)">
                 <td>$escapedName</td>
                 <td><span class="badge $stateClass">$stateLabel</span></td>
                 <td>$escapedScope</td>
