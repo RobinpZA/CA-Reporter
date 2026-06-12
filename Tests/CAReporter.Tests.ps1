@@ -9,6 +9,17 @@ BeforeAll {
 
     # Initialise the module-scope cache that Resolve-AppDisplayName depends on
     $script:WellKnownAppIds = Get-WellKnownAppId
+
+    # Module-scope state normally set by the module loader (CAReporter.psm1).
+    # Dot-sourcing the private functions directly bypasses the loader, so
+    # recreate what the auth-strength helper depends on.
+    $script:PhishingResistantMethods = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::OrdinalIgnoreCase
+    )
+    foreach ($m in @('fido2', 'windowsHelloForBusiness', 'x509CertificateMultiFactor')) {
+        $script:PhishingResistantMethods.Add($m) | Out-Null
+    }
+    $script:PhishingResistantStrengthIds = $null
 }
 
 Describe 'Module manifest' {
@@ -406,5 +417,60 @@ Describe 'Get-UserCaFingerprints' {
         $result    = Get-UserCaFingerprints -Policies $policies -Users $script:fpUsers
         $allMapped = $result.EquivalentUsers.Values | ForEach-Object { $_ } | Measure-Object
         $allMapped.Count | Should -Be $script:fpUsers.Count
+    }
+}
+
+Describe 'Get-RetryAfterSeconds' {
+    It 'Returns the default when no Retry-After information is present' {
+        $err = try { throw 'plain error' } catch { $_ }
+        Get-RetryAfterSeconds -ErrorRecord $err -DefaultSeconds 12 | Should -Be 12
+    }
+
+    It 'Parses a delta-seconds Retry-After header' {
+        $err = try { throw 'boom' } catch { $_ }
+        $err.Exception | Add-Member -NotePropertyName Response -NotePropertyValue ([PSCustomObject]@{
+            Headers = @{ 'Retry-After' = '45' }
+        }) -Force
+        Get-RetryAfterSeconds -ErrorRecord $err -DefaultSeconds 30 | Should -Be 45
+    }
+
+    It 'Falls back to the default for an unparseable header value' {
+        $err = try { throw 'boom' } catch { $_ }
+        $err.Exception | Add-Member -NotePropertyName Response -NotePropertyValue ([PSCustomObject]@{
+            Headers = @{ 'Retry-After' = 'not-a-number' }
+        }) -Force
+        Get-RetryAfterSeconds -ErrorRecord $err -DefaultSeconds 7 | Should -Be 7
+    }
+}
+
+Describe 'Get-PhishingResistantStrengthId' {
+    BeforeEach {
+        # Reset the module-scope cache before each case
+        $script:PhishingResistantStrengthIds = $null
+    }
+
+    It 'Classifies a strength with only phishing-resistant combinations' {
+        Mock Invoke-MgGraphRequest {
+            @{ value = @(
+                @{ id = 'pr-1'; displayName = 'PR only'; allowedCombinations = @('fido2', 'windowsHelloForBusiness') },
+                @{ id = 'std-1'; displayName = 'Standard'; allowedCombinations = @('password', 'fido2') }
+            )}
+        }
+        $ids = Get-PhishingResistantStrengthId -Force
+        $ids.Contains('pr-1')  | Should -BeTrue
+        $ids.Contains('std-1') | Should -BeFalse
+    }
+
+    It 'Caches the result so Graph is only queried once' {
+        Mock Invoke-MgGraphRequest { @{ value = @() } }
+        Get-PhishingResistantStrengthId | Out-Null
+        Get-PhishingResistantStrengthId | Out-Null
+        Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly
+    }
+
+    It 'Falls back to the built-in GUID when the Graph call fails' {
+        Mock Invoke-MgGraphRequest { throw 'not connected' }
+        $ids = Get-PhishingResistantStrengthId -Force
+        $ids.Contains('00000000-0000-0000-0000-000000000004') | Should -BeTrue
     }
 }

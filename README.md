@@ -362,6 +362,22 @@ Lists only users who have at least one gap, sorted by gap count descending. Show
 - Named location evaluation requires providing an IP or country in the scenario
 - **PC cell detection** requires phishing-resistant MFA _and_ device compliance to originate from the **same policy**; if they come from separate policies, the cell shows **MC** instead. This is a known limitation of per-policy result parsing.
 
+## Development
+
+The module ships a `build.ps1` automation script (run from the repo root):
+
+```powershell
+.\build.ps1 -Task Analyze   # PSScriptAnalyzer (settings in PSScriptAnalyzerSettings.psd1)
+.\build.ps1 -Task Test      # Pester 5 test suite (Tests/CAReporter.Tests.ps1)
+.\build.ps1 -Task Build     # Validate manifest and stage artifact in ./build/CAReporter
+.\build.ps1 -Task CI        # Analyze -> Test -> Build in sequence
+.\build.ps1 -Task Clean     # Remove ./build
+```
+
+The same `CI` flow runs on every push and pull request via GitHub Actions
+(`.github/workflows/ci.yml`). Analyze fails only on analyzer **errors**; warnings
+are reported but non-blocking.
+
 ## Acknowledgements
 
 Inspired by and building on concepts from:

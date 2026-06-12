@@ -21,6 +21,23 @@ Export-ModuleMember -Function $Public.BaseName
 # Cache well-known app IDs at module scope for performance
 $script:WellKnownAppIds = Get-WellKnownAppId
 
+# Microsoft Graph beta What-If evaluate endpoint. Defined once so a future v1.0
+# GA cutover is a single-line change rather than a scattered string literal.
+$script:EvaluateUri = 'https://graph.microsoft.com/beta/identity/conditionalAccess/evaluate'
+
+# Built-in phishing-resistant authentication methods (per Microsoft Entra docs).
+# Static set, reused by the auth-strength classifier and its inline fallback.
+$script:PhishingResistantMethods = [System.Collections.Generic.HashSet[string]]::new(
+    [System.StringComparer]::OrdinalIgnoreCase
+)
+foreach ($m in @('fido2', 'windowsHelloForBusiness', 'x509CertificateMultiFactor')) {
+    $script:PhishingResistantMethods.Add($m) | Out-Null
+}
+
+# Lazily populated by Get-PhishingResistantStrengthId on first use; cached for the
+# lifetime of the module so comprehensive runs make one Graph call, not one per scenario.
+$script:PhishingResistantStrengthIds = $null
+
 # Placeholder for the lazily-fetched merill/microsoft-info app name cache.
 # Populated on first call to Get-MerillAppInfo; $null signals "not yet fetched".
 $script:MerillAppCache = $null

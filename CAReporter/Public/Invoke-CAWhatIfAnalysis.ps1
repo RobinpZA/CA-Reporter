@@ -27,6 +27,9 @@
         IP address for the simulation.
     .PARAMETER ThrottleDelayMs
         Delay in milliseconds between API calls to avoid throttling. Default: 50.
+    .PARAMETER MaxThrottleRetries
+        Maximum number of times a throttled (HTTP 429) evaluate call is retried,
+        honouring the server's Retry-After header between attempts. Default: 5.
     .PARAMETER IncludeAllPolicies
         When set, returns all policies (not just applied ones) in results.
     .EXAMPLE
@@ -48,6 +51,7 @@
         [string]$Country,
         [string]$IpAddress,
         [int]$ThrottleDelayMs = 50,
+        [int]$MaxThrottleRetries = 5,
         [switch]$IncludeAllPolicies,
 
         [string]$ScenarioLabel,
@@ -65,46 +69,14 @@
         if ($nameToGuid.ContainsKey($_)) { $nameToGuid[$_] } else { $_ }
     })
 
-    $uri = 'https://graph.microsoft.com/beta/identity/conditionalAccess/evaluate'
+    $uri = $script:EvaluateUri
 
-    # --- Build a set of auth strength policy IDs that are phishing-resistant ---
-    # Fetch all auth strength policies once and classify each based on its
-    # allowedCombinations. A strength is phishing-resistant only if every
-    # combination it allows uses exclusively phishing-resistant methods.
-    # Built-in phishing-resistant methods (per Microsoft Entra documentation):
-    #   fido2, windowsHelloForBusiness, x509CertificateMultiFactor
-    # Note: Passwordless MFA (built-in GUID ...0003) is NOT classified here
-    # because its allowedCombinations include Authenticator passwordless which
-    # is not phishing-resistant.
-    $phishingResistantMethods = [System.Collections.Generic.HashSet[string]]::new(
-        [System.StringComparer]::OrdinalIgnoreCase
-    )
-    foreach ($m in @('fido2', 'windowsHelloForBusiness', 'x509CertificateMultiFactor')) {
-        $phishingResistantMethods.Add($m) | Out-Null
-    }
-
-    $phishingResistantStrengthIds = [System.Collections.Generic.HashSet[string]]::new(
-        [System.StringComparer]::OrdinalIgnoreCase
-    )
-    try {
-        $asUri = "https://graph.microsoft.com/v1.0/policies/authenticationStrengthPolicies?`$select=id,displayName,allowedCombinations"
-        $asResp = Invoke-MgGraphRequest -Method GET -Uri $asUri -ErrorAction Stop
-        foreach ($as in $asResp.value) {
-            if ($as.allowedCombinations -and $as.allowedCombinations.Count -gt 0) {
-                $nonPhish = @($as.allowedCombinations | Where-Object { -not $phishingResistantMethods.Contains($_) })
-                if ($nonPhish.Count -eq 0) {
-                    $phishingResistantStrengthIds.Add($as.id) | Out-Null
-                    Write-Verbose "[CAReporter]   Phishing-resistant auth strength detected: '$($as.displayName)' ($($as.id))"
-                }
-            }
-        }
-        Write-Verbose "[CAReporter] Auth strengths: $($asResp.value.Count) total, $($phishingResistantStrengthIds.Count) classified as phishing-resistant"
-    }
-    catch {
-        Write-Verbose "[CAReporter] Could not fetch auth strength policies — falling back to built-in GUID: $_"
-        # Fallback: Microsoft's built-in 'Phishing-resistant MFA' auth strength
-        $phishingResistantStrengthIds.Add('00000000-0000-0000-0000-000000000004') | Out-Null
-    }
+    # --- Resolve the set of phishing-resistant auth strength policy IDs ---
+    # Classification of auth strengths is identical for every scenario in a run,
+    # so it is fetched once and cached at module scope. The static method set is
+    # reused below for the per-response fallback classification.
+    $phishingResistantMethods     = $script:PhishingResistantMethods
+    $phishingResistantStrengthIds = Get-PhishingResistantStrengthId
 
     # When FingerprintData is provided, only evaluate representative users and
     # expand results to equivalent users afterwards.
@@ -151,10 +123,33 @@
             $body = New-WhatIfRequestBody @bodyParams
 
             try {
-                $response = Invoke-MgGraphRequest -Method POST -Uri $uri `
-                    -Body ($body | ConvertTo-Json -Depth 10) `
-                    -ContentType 'application/json' `
-                    -ErrorAction Stop
+                # Request with bounded retry that honours the server's Retry-After
+                # header on throttling, so genuinely throttled evaluations are not
+                # lost from the report.
+                $bodyJson = $body | ConvertTo-Json -Depth 10
+                $attempt  = 0
+                $response = $null
+                while ($true) {
+                    $attempt++
+                    try {
+                        $response = Invoke-MgGraphRequest -Method POST -Uri $uri `
+                            -Body $bodyJson `
+                            -ContentType 'application/json' `
+                            -ErrorAction Stop
+                        break
+                    }
+                    catch {
+                        $isThrottle = $_.Exception.Message -match '429|throttl' -or
+                                      ($_.Exception.Response -and $_.Exception.Response.StatusCode -eq 429)
+                        if ($isThrottle -and $attempt -le $MaxThrottleRetries) {
+                            $wait = Get-RetryAfterSeconds -ErrorRecord $_ -DefaultSeconds 30
+                            Write-Warning "[CAReporter] Throttled by Graph API (attempt $attempt/$MaxThrottleRetries). Waiting $wait seconds..."
+                            Start-Sleep -Seconds $wait
+                            continue
+                        }
+                        throw
+                    }
+                }
 
                 $policiesReturned = @($response.value)
 
@@ -272,12 +267,6 @@
                     ScenarioLabel       = $ScenarioLabel
                     Timestamp           = (Get-Date).ToString('o')
                 })
-
-                # Throttling - back off on 429
-                if ($errMsg -match '429|throttl') {
-                    Write-Warning '[CAReporter] Throttled by Graph API. Waiting 30 seconds...'
-                    Start-Sleep -Seconds 30
-                }
             }
 
             if ($ThrottleDelayMs -gt 0) {

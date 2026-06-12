@@ -37,7 +37,7 @@ function Get-CATenantUsers {
     Write-Verbose '[CAReporter] Retrieving tenant users...'
 
     $selectFields = 'id,displayName,userPrincipalName,mail,userType,accountEnabled,assignedLicenses'
-    $users = @()
+    $users = [System.Collections.Generic.List[object]]::new()
     $pageSize = 999
 
     # Build filter
@@ -65,18 +65,20 @@ function Get-CATenantUsers {
 
     $headers = @{ ConsistencyLevel = 'eventual' }
 
+    $lastLogged = 0
     do {
         $response = Invoke-MgGraphRequest -Method GET -Uri $uri -Headers $headers -ErrorAction Stop
-        $users += $response.value
+        if ($response.value) { $users.AddRange([object[]]$response.value) }
         $uri = $response.'@odata.nextLink'
 
         if ($MaxUsers -gt 0 -and $users.Count -ge $MaxUsers) {
-            $users = $users | Select-Object -First $MaxUsers
+            while ($users.Count -gt $MaxUsers) { $users.RemoveAt($users.Count - 1) }
             break
         }
 
-        if ($users.Count % 1000 -lt $pageSize) {
+        if ($users.Count - $lastLogged -ge 1000) {
             Write-Verbose "[CAReporter]   Retrieved $($users.Count) users so far..."
+            $lastLogged = $users.Count
         }
     } while ($uri)
 
@@ -86,5 +88,5 @@ function Get-CATenantUsers {
 
     Write-Verbose "[CAReporter] Retrieved $($users.Count) users (Members: $($members.Count), Guests: $($guests.Count))"
 
-    $users
+    $users.ToArray()
 }

@@ -22,12 +22,12 @@ function Get-CAPolicy {
 
     Write-Verbose '[CAReporter] Retrieving Conditional Access policies...'
 
-    $allPolicies = @()
+    $allPolicies = [System.Collections.Generic.List[object]]::new()
     $uri = 'https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies'
 
     do {
         $response = Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction Stop
-        $allPolicies += $response.value
+        if ($response.value) { $allPolicies.AddRange([object[]]$response.value) }
         $uri = $response.'@odata.nextLink'
     } while ($uri)
 
