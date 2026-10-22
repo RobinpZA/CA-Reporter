@@ -3,7 +3,7 @@
     ModuleVersion     = '1.0.0'
     GUID              = 'a3f7c8d1-2e4b-4f6a-9c1d-8e5f2b3a7d9e'
     Author            = 'Robin Pieterse'
-    CompanyName       = 'Turrito Networks'
+    CompanyName       = 'Robin Pieterse'
     Copyright         = '(c) 2026 Robin Pieterse. All rights reserved.'
     Description       = 'Tests all Conditional Access policies against all users in an M365 tenant using the Microsoft Graph What-If API and generates a comprehensive, filterable HTML report.'
 
